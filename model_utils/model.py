@@ -149,30 +149,30 @@ class OverlapNet(nn.Module):
         r_src = torch.diagonal(P_src, dim1=1, dim2=2)
         r_tgt = torch.diagonal(P_tgt, dim1=1, dim2=2)
 
-        print(
-            "[SRC]",
-            r_src.mean().item(),
-            r_src.min().item(),
-            r_src.max().item()
-        )
+        # print(
+        #     "[SRC]",
+        #     r_src.mean().item(),
+        #     r_src.min().item(),
+        #     r_src.max().item()
+        # )
 
-        print(
-            "[TGT]",
-            r_tgt.mean().item(),
-            r_tgt.min().item(),
-            r_tgt.max().item()
-        )
+        # print(
+        #     "[TGT]",
+        #     r_tgt.mean().item(),
+        #     r_tgt.min().item(),
+        #     r_tgt.max().item()
+        # )
 
         # glob_residual = torch.abs(src_glob - tar_glob)
         # threshold = self.threshold_nn(glob_residual)
         # threshold = 0.5
         mask = self.mask_nn(cos_simi).reshape(batch_size, -1)
-        print(
-            "MASK",
-            mask.mean().item(),
-            mask.min().item(),
-            mask.max().item()
-        )
+        # print(
+        #     "MASK",
+        #     mask.mean().item(),
+        #     mask.min().item(),
+        #     mask.max().item()
+        # )
 
         corr = torch.corrcoef(
             torch.stack([
@@ -191,7 +191,7 @@ class OverlapNet(nn.Module):
         idx_oh = F.one_hot(idx,num_points1)
         idx_oh = torch.sum(idx_oh,dim=1)
 
-        return mask, idx_oh,src_embedding,tgt_embedding
+        return mask, idx_oh,src_embedding,tgt_embedding,r_src
         # return batch_R, batch_t, mask, idx_oh, over_idx, flag
         
 class SelfEncoder(nn.Module):
@@ -567,7 +567,7 @@ class PEAL(nn.Module):
         src = source  # 1024
         tgt = target  # 768
         batch_size, _, num_s = src.shape
-        mask, mask_idx,HIER_feat1,HIER_feat2 = self.overlap(src, tgt)
+        mask, mask_idx,HIER_feat1,HIER_feat2,reflection_score = self.overlap(src, tgt)
   
         src = mask_point(mask_idx, src)
         olsocre_x = mask_point(mask_idx, mask.unsqueeze(1))
@@ -665,9 +665,35 @@ class PEAL(nn.Module):
         point_ol = y.view(batch_size * num_points2, -1)[idy, :]
         point_ol = point_ol.view(batch_size, num_points1, 1, num_dims).squeeze(2).transpose(2,1).contiguous() 
         dist_ol = ((out_b-point_ol) ** 2).sum(axis=1) 
+        lable_ol = torch.where(dist_ol < r_2, 1.0, 0.0).detach()
 
-        lable_ol = torch.where(dist_ol <r_2, 1.0, 0.0).detach() 
-        mask_loss = self.loss_bce(mask,lable_ol)
+        alpha = 0.7
+        reflection_score = reflection_score.detach()
+
+        reflection_score = reflection_score / (
+            reflection_score.max(dim=1, keepdim=True)[0] + 1e-8
+        )
+
+        refined_label = (
+            alpha * lable_ol
+            + (1.0 - alpha) * reflection_score
+        )
+        # print(mask.shape)
+        # print(lable_ol.shape)
+        # print(reflection_score.shape)
+        # print(refined_label.shape)
+        print(
+            "REFLECTION",
+            reflection_score.mean().item(),
+            reflection_score.min().item(),
+            reflection_score.max().item()
+        )
+
+        print(
+            "REFINED_LABEL",
+            refined_label.mean().item()
+        )
+        mask_loss = self.loss_bce(mask, refined_label)
         
         I_N1 = torch.eye(n=p.shape[1], device=device)
         bsize = target.shape[0]
