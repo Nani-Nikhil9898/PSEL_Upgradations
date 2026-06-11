@@ -167,6 +167,21 @@ class OverlapNet(nn.Module):
         # threshold = self.threshold_nn(glob_residual)
         # threshold = 0.5
         mask = self.mask_nn(cos_simi).reshape(batch_size, -1)
+        print(
+            "MASK",
+            mask.mean().item(),
+            mask.min().item(),
+            mask.max().item()
+        )
+
+        corr = torch.corrcoef(
+            torch.stack([
+                mask.flatten(),
+                r_src.flatten()
+            ])
+        )[0,1]
+
+        print("MASK_REFLECTION_CORR", corr.item())
         # mask_idx = torch.where(mask >= threshold, 1, 0)
 
         _, idx1 = torch.sort(mask,descending=True)

@@ -14,7 +14,8 @@ import open3d as o3d
 # DATA_DIR = 'data'
 # path = os.getcwd()
 # p1 = os.path.abspath(os.path.dirname(path)+os.path.sep +".")
-DATA_DIR = '/data/syf/data'
+# DATA_DIR = '/data/syf/data'
+DATA_DIR = '/home/mtech1/25CS60R51/mtech_project/sem2/OverlapPredator/data'
 
 Return_un = False
 

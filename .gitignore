@@ -1,0 +1,7 @@
+*.out
+*.err
+__pycache__/
+model_utils/checkpoint/experiment_1/
+model_utils/used
+model_utils/waste
+model_utils/blah.*

@@ -1,3 +1,18 @@
+import sys
+print("="*50)
+print("PYTHON:", sys.executable)
+print("PATH:")
+for p in sys.path:
+    print(" ", p)
+print("="*50)
+
+import pkgutil
+print("tensorboardX found:",
+      pkgutil.find_loader("tensorboardX"))
+
+
+
+
 
 import random
 import numpy as np
@@ -24,15 +39,18 @@ torch.cuda.set_device(device)
 if not os.path.isdir("./logs"):
     os.mkdir("./logs")
 writer = SummaryWriter('./logs')
-batchsize = 16 # modelnet
-epochs = 300
+# batchsize = 16 # modelnet
+# epochs = 300
+batchsize = 4
+epochs = 1
 lr = 1e-3
 num_subsampled_rate = 0.5
 unseen = True
 noise = False
 
 
-save_path = '2024-4-15'
+# save_path = '2024-4-15'
+save_path = 'experiment_1'
 resume = False
 
 epochs_ = 0
@@ -178,6 +196,7 @@ if __name__ == '__main__':
     best_rmse = np.inf
     best_recons = np.inf
 
+    print("Creating dataloader...")
     train_loader = DataLoader(
         dataset=ModelNet40_Reg(partition='train', max_angle=45, max_t=0.5, unseen=unseen, file_type=file_type,
                                num_subsampled_rate=num_subsampled_rate, partial_source=True, noise=noise),
@@ -186,6 +205,7 @@ if __name__ == '__main__':
         num_workers=0,
         drop_last=True
     )
+    print("Dataloader created")
     test_loader = DataLoader(
         dataset=ModelNet40_Reg(partition='test', max_angle=45, max_t=0.5,  unseen=unseen, file_type=file_type,
                                num_subsampled_rate=num_subsampled_rate, partial_source=True, noise=noise),
@@ -194,6 +214,7 @@ if __name__ == '__main__':
         num_workers=0,
         drop_last=True
     )
+    print("Dataloader created (test)")
 
     if file_type == 'modelnet40':
         num_subsampled_points = int(num_subsampled_rate * 1024)
