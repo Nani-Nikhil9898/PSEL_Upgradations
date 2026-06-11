@@ -138,6 +138,31 @@ class OverlapNet(nn.Module):
         tar_norm = tgt_embedding / (tgt_embedding.norm(dim=1).reshape(batch_size, 1, num_points2))
         cos_simi = torch.matmul(tar_norm.transpose(2, 1).contiguous(),
                               src_norm)  # (batch, num_points2, num_points1)
+        # ===== Reflection Diagnostics =====
+
+        Pi_st = F.softmax(cos_simi, dim=2)
+        Pi_ts = F.softmax(cos_simi.transpose(1,2), dim=2)
+
+        P_src = torch.bmm(Pi_ts, Pi_st)
+        P_tgt = torch.bmm(Pi_st, Pi_ts)
+
+        r_src = torch.diagonal(P_src, dim1=1, dim2=2)
+        r_tgt = torch.diagonal(P_tgt, dim1=1, dim2=2)
+
+        print(
+            "[SRC]",
+            r_src.mean().item(),
+            r_src.min().item(),
+            r_src.max().item()
+        )
+
+        print(
+            "[TGT]",
+            r_tgt.mean().item(),
+            r_tgt.min().item(),
+            r_tgt.max().item()
+        )
+
         # glob_residual = torch.abs(src_glob - tar_glob)
         # threshold = self.threshold_nn(glob_residual)
         # threshold = 0.5

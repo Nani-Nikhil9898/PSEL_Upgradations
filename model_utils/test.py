@@ -26,7 +26,7 @@ from scipy.spatial.transform import Rotation
 from evaluate_funcs import compute_error, calculate_R_msemae, calculate_t_msemae, evaluate_mask
 from loss_util import ChamferLoss
 import pointnet2_ops._ext as _ext
-from knn_cuda import KNN
+# from knn_cuda import KNN
 from utils import SVD,compute_rigid_transformation,get_keypoints,batch_transform,get_angle_deviation,vis_pc_color
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D

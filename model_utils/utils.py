@@ -23,7 +23,11 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOR_DIR = os.path.dirname(BASE_DIR)
 sys.path.append(ROOR_DIR)
 from matplotlib import cm
-from open3d.visualization import draw_geometries
+try:
+    from open3d.visualization import draw_geometries
+except Exception:
+    def draw_geometries(*args, **kwargs):
+        pass
 import matplotlib.pyplot as plt
 from matplotlib.colors import ListedColormap
 import pandas as pd
