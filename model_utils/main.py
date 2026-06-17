@@ -1,18 +1,4 @@
-import sys
-print("="*50)
-print("PYTHON:", sys.executable)
-print("PATH:")
-for p in sys.path:
-    print(" ", p)
-print("="*50)
-
-import pkgutil
-print("tensorboardX found:",
-      pkgutil.find_loader("tensorboardX"))
-
-
-
-
+# main.py
 
 import random
 import numpy as np
@@ -42,7 +28,7 @@ writer = SummaryWriter('./logs')
 # batchsize = 16 # modelnet
 # epochs = 300
 batchsize = 4
-epochs = 1
+epochs = 10
 lr = 1e-3
 num_subsampled_rate = 0.5
 unseen = True
@@ -50,8 +36,8 @@ noise = False
 
 
 # save_path = '2024-4-15'
-save_path = 'experiment_1'
-resume = False
+save_path = 'experiment_1/10_epochs/reflection_refinement'
+resume = True
 
 epochs_ = 0
 file_type = 'modelnet40'
@@ -195,6 +181,33 @@ if __name__ == '__main__':
     best_acc = 0
     best_rmse = np.inf
     best_recons = np.inf
+
+    import os
+    print("===== MEMORY =====")
+    os.system("free -h")
+    
+    import h5py
+    import glob
+
+    print("===== MULTI FILE TEST =====")
+
+    files = sorted(glob.glob(
+        "/home/mtech1/25CS60R51/modelnet40_test/modelnet40_ply_hdf5_2048/*.h5"
+    ))
+
+    for fname in files:
+        print("TESTING:", fname)
+
+        f = h5py.File(fname, "r")
+
+        x = f["data"][:]
+        y = f["label"][:]
+
+        print("OK", x.shape, y.shape)
+
+        f.close()
+
+    print("MULTI FILE TEST PASSED")
 
     print("Creating dataloader...")
     train_loader = DataLoader(

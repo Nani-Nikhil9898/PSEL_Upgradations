@@ -1,3 +1,5 @@
+# model.py
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -181,7 +183,7 @@ class OverlapNet(nn.Module):
             ])
         )[0,1]
 
-        print("MASK_REFLECTION_CORR", corr.item())
+        # print("MASK_REFLECTION_CORR", corr.item())
         # mask_idx = torch.where(mask >= threshold, 1, 0)
 
         _, idx1 = torch.sort(mask,descending=True)
@@ -667,33 +669,39 @@ class PEAL(nn.Module):
         dist_ol = ((out_b-point_ol) ** 2).sum(axis=1) 
         lable_ol = torch.where(dist_ol < r_2, 1.0, 0.0).detach()
 
-        alpha = 0.7
-        reflection_score = reflection_score.detach()
+        reflection_refinement = False
+        if(reflection_refinement):
+            alpha = 0.7
+            reflection_score = reflection_score.detach()
 
-        reflection_score = reflection_score / (
-            reflection_score.max(dim=1, keepdim=True)[0] + 1e-8
-        )
+            reflection_score = reflection_score / (
+                reflection_score.max(dim=1, keepdim=True)[0] + 1e-8
+            )
 
-        refined_label = (
-            alpha * lable_ol
-            + (1.0 - alpha) * reflection_score
-        )
+            refined_label = (
+                alpha * lable_ol
+                + (1.0 - alpha) * reflection_score
+            )
+            mask_loss = self.loss_bce(mask, refined_label)
+        else:
+            mask_loss = self.loss_bce(mask, lable_ol)
+        
         # print(mask.shape)
         # print(lable_ol.shape)
         # print(reflection_score.shape)
         # print(refined_label.shape)
-        print(
-            "REFLECTION",
-            reflection_score.mean().item(),
-            reflection_score.min().item(),
-            reflection_score.max().item()
-        )
+        # print(
+        #     "REFLECTION",
+        #     reflection_score.mean().item(),
+        #     reflection_score.min().item(),
+        #     reflection_score.max().item()
+        # )
 
-        print(
-            "REFINED_LABEL",
-            refined_label.mean().item()
-        )
-        mask_loss = self.loss_bce(mask, refined_label)
+        # print(
+        #     "REFINED_LABEL",
+        #     refined_label.mean().item()
+        # )
+        
         
         I_N1 = torch.eye(n=p.shape[1], device=device)
         bsize = target.shape[0]
