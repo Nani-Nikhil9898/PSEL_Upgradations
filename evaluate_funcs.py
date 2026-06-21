@@ -3,9 +3,21 @@ import math
 import numpy as np
 import transforms3d
 from scipy.spatial.transform import Rotation
-import pytorch3d.transforms as trans3d
+# import pytorch3d.transforms as trans3d
+import torch
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
 
+def so3_rotation_angle(R):
+    """
+    R: (..., 3, 3)
+    Returns rotation angle in radians.
+    """
+    trace = R[..., 0, 0] + R[..., 1, 1] + R[..., 2, 2]
+
+    cos_theta = (trace - 1.0) / 2.0
+    cos_theta = torch.clamp(cos_theta, -1.0 + 1e-6, 1.0 - 1e-6)
+
+    return torch.acos(cos_theta)
 
 def calculate_R_msemae(r1, r2, seq='zyx', degrees=True):
     '''
@@ -153,11 +165,16 @@ def compute_batch_error(gt_R, pred_R, gt_t, pred_t):
     t_error = torch.mean(torch.norm(gt_t - pred_t, dim=1))
 
     error_mat = torch.bmm(gt_R.permute(0, 2, 1), pred_R)  # matrix remains [batch, 3, 3]
-    rad = trans3d.so3_rotation_angle(error_mat)
-    R_error = torch.mean(abs(rad * (180 / np.pi)))
+    # rad = trans3d.so3_rotation_angle(error_mat)
+    # R_error = torch.mean(abs(rad * (180 / np.pi)))
 
-    rad1 = trans3d.so3_rotation_angle(pred_R)
-    rad2 = trans3d.so3_rotation_angle(gt_R)
+    # rad1 = trans3d.so3_rotation_angle(pred_R)
+    # rad2 = trans3d.so3_rotation_angle(gt_R)
+
+    rad = so3_rotation_angle(error_mat)
+    R_error = torch.mean(abs(rad * (180 / np.pi)))
+    rad1 = so3_rotation_angle(pred_R)
+    rad2 = so3_rotation_angle(gt_R)
     R_error2 = torch.mean(abs(rad1 * (180 / np.pi) - rad2 * (180 / np.pi)) % 360)
     return [t_error, R_error, R_error2]
 

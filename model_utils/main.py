@@ -28,16 +28,43 @@ writer = SummaryWriter('./logs')
 # batchsize = 16 # modelnet
 # epochs = 300
 batchsize = 4
-epochs = 10
+epochs = 300
 lr = 1e-3
 num_subsampled_rate = 0.5
 unseen = True
 noise = False
 
+import argparse
+
+parser = argparse.ArgumentParser()
+
+parser.add_argument(
+    "--use_dino",
+    action="store_true",
+    help="Enable DINO features"
+)
+
+parser.add_argument(
+    "--reflection",
+    action="store_true",
+    help="Enable reflection refinement"
+)
+
+args = parser.parse_args()
+
+USE_DINO = args.use_dino
+REFLECTION_REFINEMENT = args.reflection
 
 # save_path = '2024-4-15'
-save_path = 'experiment_1/10_epochs/reflection_refinement'
-resume = True
+if USE_DINO and REFLECTION_REFINEMENT:
+    save_path = '300_epochs/baseline'
+elif USE_DINO:
+    save_path = '300_epochs/DINO'
+elif REFLECTION_REFINEMENT:
+    save_path = '300_epochs/reflection'
+else:
+    save_path = '300_epochs/proposed'
+resume = False
 
 epochs_ = 0
 file_type = 'modelnet40'
@@ -70,20 +97,22 @@ def test_one_epoch(net, test_loader, return_t=False):
     with torch.no_grad():
         accs,preciss,recalls,f1s,rotations_ab,translations_ab,rotations_ab_pred, translations_ab_pred = [],[],[],[],[],[],[],[]
         for i,data in enumerate(tqdm(test_loader)):
-            source, target, rotation, translation, euler, mask_gt = data
+            source, target, rotation, translation, euler, mask_gt, idx1, perm, src_dino, tgt_dino = data
             mask_gt_cp = torch.where(mask_gt == 0.0, -1.0, 1.0)
             if use_cuda:
                 source = source.cuda()
                 target = target.cuda()
+                src_dino = src_dino.cuda()
+                tgt_dino = tgt_dino.cuda()
             batch_size, num_dims_src, num_points = source.size()
             batch_size, _, num_points_tgt = target.size()
             num_examples += batch_size
-            p, mask_idx,src,target,est_R,est_t,mask_loss,rank_term,loss_confi,label_ol = net(source, target) 
+            p, mask_idx,src,target,est_R,est_t,mask_loss,rank_term,loss_confi,label_ol = net(source, target, src_dino, tgt_dino) 
             
             src_corr = torch.matmul(target, p.transpose(2, 1).contiguous())
             trans_s = torch.bmm(src, p)     
-            out_b = batch_transform(trans_s.permute(0, 2, 1), est_R, est_t.squeeze()).permute(0, 2, 1)
-            out_a = batch_transform(src_corr.permute(0, 2, 1), est_R.transpose(2,1).contiguous(), -est_t.squeeze()).permute(0, 2, 1)
+            out_b = batch_transform(trans_s.permute(0, 2, 1), est_R, est_t).permute(0, 2, 1)
+            out_a = batch_transform(src_corr.permute(0, 2, 1), est_R.transpose(2,1).contiguous(), -est_t).permute(0, 2, 1)
             
             regist_loss = loss_fn(target,out_b) + loss_fn(src,out_a)
             
@@ -124,7 +153,11 @@ def train_one_epoch(net, opt, train_loader, return_t=False):
     accs,preciss,recalls,f1s,rotations_ab,translations_ab,rotations_ab_pred, translations_ab_pred = [],[],[],[],[],[],[],[]
     loss_fn = nn.MSELoss()
     for i,data in enumerate(tqdm(train_loader)):
-        source, target, rotation, translation, euler, mask_gt = data
+        source, target, rotation, translation, euler, mask_gt, idx1, perm, src_dino, tgt_dino = data
+        if use_cuda:
+            src_dino = src_dino.float().cuda()
+            tgt_dino = tgt_dino.float().cuda()
+
         # 用于计算损失的阈值，mask_gt用于计算准确率
         mask_gt_cp = torch.where(mask_gt == 0.0, -1.0, 1.0)
         if use_cuda:
@@ -135,11 +168,16 @@ def train_one_epoch(net, opt, train_loader, return_t=False):
         num_examples += batch_size
         
         opt.zero_grad()
-        p, mask_idx,src,target,est_R,est_t,mask_loss,rank_term,loss_confi,label_ol = net(source, target) 
+        p, mask_idx,src,target,est_R,est_t,mask_loss,rank_term,loss_confi,label_ol = net(source, target, src_dino, tgt_dino) 
         src_corr = torch.matmul(target, p.transpose(2, 1).contiguous())
         trans_s = torch.bmm(src, p) 
-        out_b = batch_transform(trans_s.permute(0, 2, 1), est_R, est_t.squeeze()).permute(0, 2, 1)
-        out_a = batch_transform(src_corr.permute(0, 2, 1), est_R.transpose(2,1).contiguous(), -est_t.squeeze()).permute(0, 2, 1)
+        # print("trans_s:", trans_s.shape)
+        # print("est_R:", est_R.shape)
+        # print("est_t:", est_t.shape)
+
+        # out_b = batch_transform(trans_s.permute(0, 2, 1), est_R, est_t.squeeze()).permute(0, 2, 1)
+        out_b = batch_transform(trans_s.permute(0, 2, 1), est_R, est_t).permute(0, 2, 1)        
+        out_a = batch_transform(src_corr.permute(0, 2, 1), est_R.transpose(2,1).contiguous(), -est_t).permute(0, 2, 1)
         regist_loss = loss_fn(target, out_b) + loss_fn(src, out_a)
         loss =  1*rank_term + mask_loss  +100*regist_loss+loss_confi
         total_loss += loss.item()
@@ -215,7 +253,9 @@ if __name__ == '__main__':
                                num_subsampled_rate=num_subsampled_rate, partial_source=True, noise=noise),
         batch_size=batchsize,
         shuffle=True,
-        num_workers=0,
+        num_workers=4,
+        pin_memory=True,
+        persistent_workers=True,
         drop_last=True
     )
     print("Dataloader created")
@@ -224,7 +264,9 @@ if __name__ == '__main__':
                                num_subsampled_rate=num_subsampled_rate, partial_source=True, noise=noise),
         batch_size=batchsize,
         shuffle=False,
-        num_workers=0,
+        num_workers=4,
+        pin_memory=True,
+        persistent_workers=True,
         drop_last=True
     )
     print("Dataloader created (test)")
@@ -239,7 +281,13 @@ if __name__ == '__main__':
     if not os.path.exists(path_res):
         os.mkdir(path_res)
 
-    net = PEAL(input_pts=num_subsampled_points,filetype=file_type)
+    net = PEAL(input_pts=num_subsampled_points,filetype=file_type,use_dino=USE_DINO, reflection_refinement=REFLECTION_REFINEMENT)
+    print("===================================")
+    print("USE_DINO =", USE_DINO)
+    print("===================================")
+    print("===================================")
+    print("RELECTION_REFINEMENT =", REFLECTION_REFINEMENT)
+    print("===================================")
     opt = optim.AdamW(params=net.parameters(), lr=lr)
     
     if use_cuda:
@@ -253,9 +301,16 @@ if __name__ == '__main__':
         path_checkpoint = "./checkpoint/%s/ckpt%s.pth"%(str(check_path),str(file_type)+str(num_subsampled_points))  # 断点路径
 
         checkpoint = torch.load(path_checkpoint,map_location='cuda:%s'%(str(device)))  # 加载断点
-        net.load_state_dict(checkpoint['net'])  # 加载模型可学习参数
-        opt.load_state_dict(checkpoint['optimizer'])  # 加载优化器参数
-        start_epoch = checkpoint['epoch']  # 设置开始的epoch
+        # net.load_state_dict(checkpoint['net'])  # 加载模型可学习参数
+        net.load_state_dict(checkpoint['net'], strict=False)
+        try:
+            opt.load_state_dict(checkpoint['optimizer'])
+            print("Optimizer restored")
+        except Exception as e:
+            print("Skipping optimizer restore:", e)
+        start_epoch = checkpoint.get('epoch', 0)
+        print("checkpoint epoch =", start_epoch)
+        print("target epochs =", epochs)
         # 加载上次best结果
         best_loss = checkpoint['best_loss']
         best_acc = checkpoint['best_acc']
@@ -328,6 +383,11 @@ if __name__ == '__main__':
             os.mkdir("./checkpoint/%s"%(str(check_path)))
         torch.save(checkpoint, './checkpoint/%s/ckpt%s.pth'%(str(check_path),str(file_type)+str(num_subsampled_points)))
     writer.close()
-
+    print("===================================")
+    print("USE_DINO =", USE_DINO)
+    print("===================================")
+    print("===================================")
+    print("RELECTION_REFINEMENT =", REFLECTION_REFINEMENT)
+    print("===================================")
 
 #

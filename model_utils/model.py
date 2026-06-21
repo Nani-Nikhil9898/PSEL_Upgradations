@@ -51,7 +51,7 @@ def mask_point(mask_idx, points):
         new_points.append(new_point)
         i+=1
 
-    new_points = np.array(new_points, dtype=np.float)
+    new_points = np.array(new_points, dtype=np.float32)
     new_points = torch.Tensor(new_points).cuda()
     return new_points.permute(0, 2, 1)
 
@@ -77,7 +77,7 @@ def mask_point_padding(mask_idx, points):
         new_points.append(new_point)
         i+=1
 
-    new_points = np.array(new_points, dtype=np.float)
+    new_points = np.array(new_points, dtype=np.float32)
     new_points = torch.Tensor(new_points).cuda()
     return new_points.permute(0, 2, 1)
 
@@ -108,14 +108,27 @@ def overlap_point(src_embedding, tgt_embedding):
         return idx_oh, True
 
 class OverlapNet(nn.Module):
-    def __init__(self, num_subsampled_points, n_emb_dims=512, k=20):
+    def __init__(self, num_subsampled_points, n_emb_dims=512, k=20, use_dino=False):
         super(OverlapNet, self).__init__()
+        self.use_dino = use_dino
         self.emb_dims = n_emb_dims
         self.k = k
         # self.init_reg = InitReg()
         self.emb_nn = AGCNN(n_emb_dims=self.emb_dims,k=self.k)
         # self.emb_nn = DGCNN(n_emb_dims=self.emb_dims)
         self.emb_ia = AGCNN_IA(n_emb_dims=self.emb_dims,k=self.k)
+
+        self.dino_proj = nn.Sequential(
+            nn.Conv1d(768, 512, 1),
+            nn.BatchNorm1d(512),
+            nn.ReLU()
+        )
+
+        self.fusion = nn.Sequential(
+            nn.Conv1d(1024, 512, 1),
+            nn.BatchNorm1d(512),
+            nn.ReLU()
+        )
         # 第二个点云的点数(缺失点云的点数)
         self.num_subsampled_points = num_subsampled_points
         self.mask_nn = nn.Sequential(nn.Conv1d(self.num_subsampled_points, 1024, 1), nn.BatchNorm1d(1024), nn.LeakyReLU(negative_slope=0.01),
@@ -125,13 +138,49 @@ class OverlapNet(nn.Module):
 								nn.Conv1d(128, 1, 1), nn.Sigmoid())
         self.sigm = nn.Sigmoid()
 
+    # def forward(self, *input):
+    #     src = input[0]  # 1024
+    #     tgt = input[1]  # 768
+    #     batch_size = src.shape[0]
+
+    #     src_embedding, src_ia = self.emb_nn(src)
+    #     tgt_embedding = self.emb_ia(tgt, src_ia)
     def forward(self, *input):
-        src = input[0]  # 1024
-        tgt = input[1]  # 768
+
+        src = input[0]
+        tgt = input[1]
+
+        if self.use_dino:
+            src_dino = input[2]
+            tgt_dino = input[3]
+
         batch_size = src.shape[0]
 
         src_embedding, src_ia = self.emb_nn(src)
         tgt_embedding = self.emb_ia(tgt, src_ia)
+
+        # DINO arrives as:
+        # [B, N, 768]
+        if self.use_dino:
+            src_dino = src_dino.permute(0, 2, 1).float()
+            tgt_dino = tgt_dino.permute(0, 2, 1).float()
+
+            src_dino = self.dino_proj(src_dino)
+            tgt_dino = self.dino_proj(tgt_dino)
+
+            src_embedding = torch.cat(
+                [src_embedding, src_dino],
+                dim=1
+            )
+
+            tgt_embedding = torch.cat(
+                [tgt_embedding, tgt_dino],
+                dim=1
+            )
+
+        if self.use_dino:
+            src_embedding = self.fusion(src_embedding)
+            tgt_embedding = self.fusion(tgt_embedding)
 
         batch_size, num_dims, num_points1 = src_embedding.size()
         batch_size, num_dims, num_points2 = tgt_embedding.size()
@@ -501,9 +550,9 @@ class FocalLoss(nn.Module):
 
 
 class PEAL(nn.Module):
-    def __init__(self, n_emb_dims=512,input_pts=768,enc_emb_dim=128, enc_glb_dim=1024, filetype='modelnet40'):
+    def __init__(self, n_emb_dims=512,input_pts=768,enc_emb_dim=128, enc_glb_dim=1024, filetype='modelnet40', use_dino=False, reflection_refinement=False):
         super(PEAL, self).__init__()
-        self.overlap = OverlapNet(input_pts,k=20)
+        self.overlap = OverlapNet(input_pts,k=20, use_dino=use_dino)
         self.input_pts=input_pts
         self.emb_dims = n_emb_dims
         self.enc_emb_dim = enc_emb_dim
@@ -535,6 +584,7 @@ class PEAL(nn.Module):
         self.focal_loss = FocalLoss()
         # self.loss_bce = nn.BCEWithLogitsLoss()
         self.loss_bce = nn.BCELoss()
+        self.reflection_refinement = reflection_refinement
 
     def knn(self, x, k):
         inner = -2 * torch.matmul(x.transpose(2, 1).contiguous(), x)
@@ -565,11 +615,11 @@ class PEAL(nn.Module):
         idx = similarity.topk(k=k, dim=-1)[1]
         return pairwise_distance, idx
 
-    def forward(self, source, target,eval=False):
+    def forward(self, source, target, src_dino, tgt_dino, eval=False):
         src = source  # 1024
         tgt = target  # 768
         batch_size, _, num_s = src.shape
-        mask, mask_idx,HIER_feat1,HIER_feat2,reflection_score = self.overlap(src, tgt)
+        mask, mask_idx,HIER_feat1,HIER_feat2,reflection_score = self.overlap(src, tgt, src_dino, tgt_dino)
   
         src = mask_point(mask_idx, src)
         olsocre_x = mask_point(mask_idx, mask.unsqueeze(1))
@@ -669,8 +719,8 @@ class PEAL(nn.Module):
         dist_ol = ((out_b-point_ol) ** 2).sum(axis=1) 
         lable_ol = torch.where(dist_ol < r_2, 1.0, 0.0).detach()
 
-        reflection_refinement = False
-        if(reflection_refinement):
+        reflection_refinement = True
+        if self.reflection_refinement:
             alpha = 0.7
             reflection_score = reflection_score.detach()
 

@@ -1,23 +1,51 @@
 #!/bin/bash
-#SBATCH --job-name=PSEL_1epoch
-#SBATCH --partition=gpupart
+#SBATCH --job-name=PSEL_10epoch
+#SBATCH --partition=gpupart_p100
 #SBATCH --gres=gpu:1
-#SBATCH --mem=32G
-#SBATCH --output=PSEL_%j.out
-#SBATCH --error=PSEL_%j.err
+#SBATCH --mem=16G
+#SBATCH --output=PSEL_baseline_%j.out
+#SBATCH --error=PSEL_baseline_%j.err
 
 source ~/miniconda3/etc/profile.d/conda.sh
-conda activate psel_clean
+conda activate psel_dino
+
+export PYTHONNOUSERSITE=1
 
 export CUDA_HOME=$HOME/miniconda3/envs/pointnet_build
+export PATH=$PATH:$CUDA_HOME/bin
 export LD_LIBRARY_PATH=$CUDA_HOME/lib:$CUDA_HOME/lib64:$LD_LIBRARY_PATH
 
 export PYTHONPATH=$HOME/mtech_project/PPL/Pointnet2_PyTorch/pointnet2_ops_lib:$PYTHONPATH
 
+echo "===== ENV CHECK ====="
+which python
+which pip
+which nvcc
+
 cd ~/mtech_project/PPL/PSEL/model_utils
 
-echo "===== PYTHON ====="
+echo "===== CONDA ====="
 which python
+
+python - << EOF
+import torch
+print("torch:", torch.__version__)
+print("cuda:", torch.version.cuda)
+print("gpu available:", torch.cuda.is_available())
+EOF
+
+echo "===== PROTOBUF ====="
+
+python - << EOF
+import sys
+print("exe:", sys.executable)
+
+try:
+    from google.protobuf.json_format import MessageToJson
+    print("PROTOBUF OK")
+except Exception as e:
+    print("PROTOBUF FAIL:", e)
+EOF
 
 echo "===== PIP ====="
 which pip
@@ -57,4 +85,12 @@ EOF
 echo "===== MEMORY ====="
 free -h
 
-python main.py
+echo "===== POINTNET TEST ====="
+
+python - << EOF
+import pointnet2_ops._ext
+print("POINTNET2 SUCCESS")
+EOF
+
+# time python main.py --use_dino --reflection
+time python main.py

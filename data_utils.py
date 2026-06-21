@@ -15,7 +15,8 @@ import open3d as o3d
 # path = os.getcwd()
 # p1 = os.path.abspath(os.path.dirname(path)+os.path.sep +".")
 # DATA_DIR = '/data/syf/data'
-DATA_DIR = '/home/mtech1/25CS60R51/mtech_project/sem2/OverlapPredator/data'
+# DATA_DIR = '/home/mtech1/25CS60R51/mtech_project/sem2/OverlapPredator/data'
+DATA_DIR = '/home/mtech1/25CS60R51/modelnet40_test'
 
 Return_un = False
 
@@ -160,6 +161,16 @@ def load_data(partition, file_type='modelnet40'):
             data = data[:, :, 0:3]
         label = f['label'][:].astype('int64')
         f.close()
+    # for h5_name in sorted(glob.glob(os.path.join(DATA_DIR, file_name, 'ply_data_%s*.h5' % partition))):
+    #     print("Loading:", h5_name)
+    #     f = h5py.File(h5_name)
+    #     print("Opened:", h5_name)
+    #     data = f['data'][:].astype('float32')
+    #     print("Read data:", h5_name, data.shape)
+    #     label = f['label'][:].astype('int64')
+    #     print("Read label:", h5_name, label.shape)
+    #     f.close()
+
         # 取1024个点
         # points_idx = np.arange(data.shape[1])
         # np.random.shuffle(points_idx)
@@ -214,7 +225,8 @@ def farthest_subsample_points(pointcloud1, num_subsampled_points):
     idx1 = nbrs1.kneighbors(random_p1, return_distance=False).reshape((num_subsampled_points,))
     gt_mask = torch.zeros(num_points).scatter_(0, torch.tensor(idx1), 1)
 
-    return pointcloud1[idx1, :], gt_mask
+    # return pointcloud1[idx1, :], gt_mask
+    return pointcloud1[idx1, :], gt_mask, idx1
 
 def pc_normalize(pc):
     """
@@ -303,7 +315,13 @@ class ModelNet40_Reg(Dataset):
         pointcloud1 = pointcloud.T
         # euler_ba = -euler_ab[::-1]
         # 打乱点的顺序(3, num_points)
-        pointcloud1 = np.random.permutation(pointcloud1.T).T
+
+        # pointcloud1 = np.random.permutation(pointcloud1.T).T
+        perm = np.random.permutation(
+            pointcloud1.shape[1]
+        )
+
+        pointcloud1 = pointcloud1[:, perm]
         
         if Return_un:
             pointcloud1un = pointcloudun.T 
@@ -312,7 +330,18 @@ class ModelNet40_Reg(Dataset):
         if self.partial_source:
             # (num_points, 3)
             num_subsampled_points = int(self.num_subsampled_rate * pointcloud1.shape[1])
-            pointcloud2, gt_mask = farthest_subsample_points(pointcloud1.T, num_subsampled_points)
+            # pointcloud2, gt_mask = farthest_subsample_points(pointcloud1.T, num_subsampled_points)
+            pointcloud2, gt_mask, idx1 = farthest_subsample_points(pointcloud1.T, num_subsampled_points)
+
+            item = item % 10
+            full_dino = torch.load(
+                f"../dino_bank/train/{item}.pt"
+            )
+
+            src_dino = full_dino[perm]
+
+            tgt_dino = src_dino[idx1]
+
             if Return_un:
                 num_subsampled_points = int(self.num_subsampled_rate * pointcloud1un.shape[1])
                 pointcloud2un, _ = farthest_subsample_points(pointcloud1un.T, num_subsampled_points)
@@ -332,7 +361,7 @@ class ModelNet40_Reg(Dataset):
                 return pointcloud1.astype('float32'), pointcloud2.astype('float32'), R_ab.astype('float32'), \
                    translation_ab.astype('float32'), euler_ab.astype('float32'), gt_mask ,pointcloud1un.astype('float32'),pointcloud2un.astype('float32')
             return pointcloud1.astype('float32'), pointcloud2.astype('float32'), R_ab.astype('float32'), \
-                   translation_ab.astype('float32'), euler_ab.astype('float32'), gt_mask 
+                   translation_ab.astype('float32'), euler_ab.astype('float32'), gt_mask, idx1, perm, src_dino, tgt_dino
 
         else:
             # 将点云1按角度旋转
